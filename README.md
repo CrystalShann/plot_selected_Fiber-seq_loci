@@ -16,15 +16,9 @@ install.packages(c("BiocManager", "remotes"))
 BiocManager::install(c("BiocGenerics", "GenomeInfoDb", "GenomicRanges",
     "IRanges", "S4Vectors", "SummarizedExperiment", "rtracklayer", "Rsamtools",
     "ComplexHeatmap"))
-remotes::install_github("CrystalShann/plot_selected_Fiber-seq_loci")
-```
-
-
-```r
 install.packages(c("Matrix", "data.table", "dplyr", "igraph", "withr", "ggplot2",
     "patchwork", "cowplot", "circlize"))
-install.packages("selectFiberseqLociWorkflow_0.99.1.tar.gz",
-    repos = NULL, type = "source")
+remotes::install_github("CrystalShann/plot_selected_Fiber-seq_loci")
 ```
 
 
