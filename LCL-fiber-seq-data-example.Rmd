@@ -18,6 +18,10 @@ params:
   k_neighbors: 10
   resolution: 1
   seed: 1
+  consensus: true
+  n_partitions: 100
+  tau: 0.5
+  max_rounds: 10
   nuc_min: 130
   nuc_max: 160
   min_tf_score: 50
@@ -65,6 +69,10 @@ params:
   k_neighbors: 10
   resolution: 1
   seed: 1
+  consensus: true
+  n_partitions: 100
+  tau: 0.5
+  max_rounds: 10
   nuc_min: 130
   nuc_max: 160
   min_tf_score: 50
@@ -96,10 +104,12 @@ gene <- params$gene
 flank_bp <- params$flank_bp
 knitr::kable(data.frame(
     setting = c("gene", "flank_bp", "clustering", "window_size",
-        "k_neighbors", "resolution", "seed", "nuc_min", "nuc_max",
+        "k_neighbors", "resolution", "seed", "consensus", "n_partitions",
+        "tau", "max_rounds", "nuc_min", "nuc_max",
         "min_tf_score", "smoothing_bp"),
     value = vapply(params[c("gene", "flank_bp", "clustering", "window_size",
-        "k_neighbors", "resolution", "seed", "nuc_min", "nuc_max",
+        "k_neighbors", "resolution", "seed", "consensus", "n_partitions",
+        "tau", "max_rounds", "nuc_min", "nuc_max",
         "min_tf_score", "smoothing_bp")], as.character, character(1))))
 
 # With output_dir = NULL, write a new temporary result directory.
@@ -208,9 +218,10 @@ For ALAS1, the original TSS BED is `[52198159, 52198160)` on chr3. With
 `GRanges` is **chr3:52197160-52199159**, with TSS **52198160**. BED starts
 are converted once; all in-memory coordinates are one-based inclusive.
 
-To analyze PRDX1 instead, set `gene = "PRDX1"`. It is on the minus strand;
-the upstream side is to the right on a genomic-coordinate plot. Neither
-strand changes the convention that genomic start is less than genomic end.
+To analyze PRDX1 instead, set `gene = "PRDX1"`. Its minus-strand plots are
+oriented to the TSS with upstream on the left. Stored genomic ranges still
+have start less than end. Use `coordinates = "genomic"` to view absolute
+coordinates increasing left to right on either strand.
 
 ## 4. Validate and extract the unclustered locus
 
@@ -264,12 +275,27 @@ recomputes fractions for the currently selected columns.
 
 ## 5. Unclustered m6A heatmap
 
-Reads are shown vertically in sample-sheet order, then alignment start and
-read ID; positions are shown horizontally. Black denotes an observed m6A
-call. A zero is an absence of an observed call, not a measurement that every
-genomic base is an unmethylated adenine. The sample annotation is farthest
-left, followed by the cluster annotation in clustered views. The original
-tutorial's coordinate ticks and orange dashed TSS marker are retained.
+Plots follow the updated Leiden Manhattan representation. Clustered heatmaps
+show unsmoothed per-base m6A profiles above the binary read matrix, with a
+fixed 0–1 scale and missing/unobserved positions omitted from those profiles.
+Cluster annotations are farthest left, followed by sample annotations.
+Clustered reads are ordered by cluster, alignment start and read ID;
+unclustered reads retain sample-sheet order, then start and read ID.
+The separate profile plot still uses the selected `smoothing_bp`.
+
+Promoters with a known strand use TSS-relative coordinates with upstream to
+the left; minus-strand columns and footprint intervals are reversed together.
+Other loci use offsets from the window center. Use
+`plot_locus(x, "heatmap", coordinates = "genomic")` (also supported for profiles
+and footprints) for absolute increasing genomic coordinates. Stored assays,
+profiles and ranges retain one-based genomic coordinates.
+
+The footprint figure keeps its 2:6:6 profile/m6A/footprint stack and uses the
+shared rectangle renderer, consistent read order, proportional cluster panels
+and annotation strips. m6A is purple, nucleosomes grey, FIRE orange, and TF
+classes use shades of orange. Binary heatmap calls remain black on white.
+`cluster_colors()` supplies consistent colors across cluster annotations,
+heatmap profiles and standalone profiles.
 
 ```{r unclustered-heatmap, fig.height=10}
 ComplexHeatmap::draw(plot_locus(x, "heatmap"))
@@ -278,7 +304,7 @@ ComplexHeatmap::draw(plot_locus(x, "heatmap"))
 ## 6. Pooled accessibility profile
 
 Every full-span read, including zero-call reads, contributes to the denominator.
-The grey curve shows the fraction at observed positions; the blue curve
+The grey curve shows the fraction at observed positions; the purple curve
 is the sliding-window mean. The dashed line marks the supplied TSS.
 
 ```{r unclustered-profile, fig.height=4}
@@ -317,17 +343,32 @@ raises `no footprints called in the selected region`. The analysis continues
 and records the empty track type. Omitting optional tracks does not raise
 this warning.
 
-The figure uses the original 2:6:6 layout: accessibility profile, blue m6A
-reads, and overlaid FIRE/nucleosome/TF tracks. FIRE is orange; nucleosomes
-are dark blue; the TF classes are purple, magenta and cyan. Read panels have
-sample-first annotation strips and matching read order. Genomic intervals
-are clipped only for drawing; the stored `GRanges` retain their bounds.
+The figure uses the shared rectangle renderer in a 2:6:6 profile/m6A/footprint
+stack. Genomic intervals are clipped only for drawing; stored ranges retain
+their bounds. All panels use the same coordinate orientation and read order.
 
 ```{r unclustered-footprints, fig.height=14}
 plot_locus(x, "footprints")
 ```
 
-## 8. Optional clustering of the same reads
+## 8. Optional consensus clustering of the same reads
+
+Clustering now defaults to **consensus Leiden**: run weighted Leiden on the
+Manhattan nearest-neighbor graph with 100 consecutive seeds, build a read-pair
+co-clustering matrix, remove weights below `tau = 0.5`, and reconnect isolated
+reads to their strongest positive co-clustering partners. Repeat Leiden on
+this consensus graph until every run agrees (ignoring label names), or until
+`max_rounds = 10`. `seed = 1` starts seeds 1–100. Clusters are numbered by size.
+Set `consensus = FALSE` for a single Leiden run. `clustering = FALSE` skips both.
+The caller's random-number state is preserved.
+
+`metadata(x)$clustering$params` records `consensus`, `n_partitions`, `tau`,
+`max_rounds`, `n_rounds` and `converged`. Nonconvergence emits a warning and
+retains the first seed's final partition with `converged = FALSE`; a completed
+fit does not by itself imply convergence. Both the distance and consensus
+matrices use memory quadratic in the number of reads. These settings do not
+change the m6A assay, pooled denominators or independent ACF analysis.
+
 
 Set the tutorial parameter `clustering = TRUE` to execute this additional
 analysis. It uses the bin size, nearest-neighbor count, resolution and seed
@@ -342,6 +383,8 @@ if (isTRUE(params$clustering)) {
     clustered_results <- analyze_loci(samples, region, clustering = TRUE,
         window_size = params$window_size, k_neighbors = params$k_neighbors,
         resolution = params$resolution, seed = params$seed,
+        consensus = params$consensus, n_partitions = params$n_partitions,
+        tau = params$tau, max_rounds = params$max_rounds,
         nuc_min = params$nuc_min, nuc_max = params$nuc_max,
         min_tf_score = params$min_tf_score, smoothing_bp = params$smoothing_bp)
     clustered <- clustered_results[[gene]]
@@ -354,6 +397,8 @@ if (isTRUE(params$clustering)) {
     if (clustered_available) {
         print(table(colData(clustered)$sample_label, colData(clustered)$cluster))
         print(head(locus_profile(clustered, by_cluster = TRUE)))
+        print(metadata(clustered)$clustering$params[c(
+            "consensus", "n_partitions", "tau", "max_rounds", "n_rounds", "converged")])
     }
 } else {
     cat("Clustering disabled: only the unclustered analysis was run.\n")
@@ -361,7 +406,7 @@ if (isTRUE(params$clustering)) {
 ```
 
 Cluster labels are stored in `colData`; the stored assay and its read order
-stay unchanged. Cluster plots order reads by cluster, sample, start and RID,
+stay unchanged. Cluster plots order reads by cluster, start and RID,
 and profiles use each cluster's own denominator. Clustering requires at least
 three reads and two occupied features; otherwise the reason for skipping it
 is stored in `metadata`.
@@ -414,7 +459,8 @@ Each locus directory contains the complete `locus.rds`, sparse
 `m6a_matrix.rds`, read metadata, region table and QC. Its `unclustered/`
 directory contains PDF panels, profile/read-order TSVs and a panel manifest.
 After successful clustering, `clustered/` contains the corresponding views,
-`assignments.tsv` and `edges.tsv`. The clustered run also retains unclustered
+`assignments.tsv`, `edges.tsv` (original Manhattan graph), and
+`clustering_parameters.tsv` (including convergence). The clustered run also retains unclustered
 views. `samples.tsv` and `regions.tsv` at the run root document the inputs.
 
 For repeat analyses, choose a new output directory. The shared input files

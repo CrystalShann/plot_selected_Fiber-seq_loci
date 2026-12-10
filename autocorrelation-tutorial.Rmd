@@ -25,18 +25,21 @@ knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 9,
 
 ## Overview
 
-This tutorial accompanies `selectFiberseqLociWorkflow` 0.99.1 or later and
+This tutorial accompanies `selectFiberseqLociWorkflow` 0.99.2 or later and
 follows the [function-reference tutorial](https://crystalshann.github.io/plot_selected_Fiber-seq_loci/function-reference.html) format:
 function tables, executable examples, plots, and result exports.
 
-**Leiden clustering** and **autocorrelation** have separate sections below.
-Leiden groups reads by their m6A patterns. Autocorrelation describes repeating
+**Consensus Leiden clustering** and **autocorrelation** have separate sections below.
+Consensus Leiden groups reads by their m6A patterns. It defaults to 100
+partitions per round, threshold 0.5 and at most 10 rounds; `consensus = FALSE`
+selects a single run. Inspect `metadata(x)$clustering$params$converged` for
+convergence. The independent ACF clustering method is unchanged. Autocorrelation describes repeating
 patterns within each read as a function of distance in base pairs. ACF profiles
 can also be clustered with their own independent Leiden analysis.
 
 | Analysis | Input features | Controls | Result location |
 |:--|:--|:--|:--|
-| Manhattan-distance Leiden | Observed m6A sites or bins | `clustering`, `window_size`, `k_neighbors`, `resolution`, `seed` | Locus `colData$cluster` and `metadata$clustering` |
+| Manhattan-distance consensus Leiden | Observed m6A sites or bins | `clustering`, `window_size`, `k_neighbors`, `resolution`, `seed`, `consensus`, `n_partitions`, `tau`, `max_rounds` | Locus `colData$cluster` and `metadata$clustering` |
 | Autocorrelation | All consecutive bases in the locus | `autocorrelation`, `max_lag` | Separate ACF experiment with lags in rows |
 | Optional ACF clustering | PCA of the ACF profiles | ACF `clustering`, `n_pcs`, `n_neighbors`, `resolution`, `seed` | ACF `colData$acf_cluster` and ACF metadata |
 
@@ -57,7 +60,7 @@ ACF settings do not change the m6A assay, read order or Manhattan cluster labels
 
 ## Before you start
 
-Install version 0.99.1 or later of the package following its README. The extra
+Install version 0.99.2 or later of the package following its README. The extra
 R packages `uwot` and `irlba` are needed only for ACF clustering. This tutorial
 uses them in the worked clustering examples. Python is not required.
 
@@ -69,7 +72,7 @@ install.packages(c("uwot", "irlba"))
 library(selectFiberseqLociWorkflow)
 library(SummarizedExperiment)
 library(GenomicRanges)
-stopifnot(packageVersion("selectFiberseqLociWorkflow") >= "0.99.1")
+stopifnot(packageVersion("selectFiberseqLociWorkflow") >= "0.99.2")
 stopifnot(requireNamespace("uwot", quietly = TRUE),
           requireNamespace("irlba", quietly = TRUE))
 ```
@@ -212,9 +215,9 @@ knitr::kable(focal_variants)
 knitr::kable(as.data.frame(table(sample = phasing$sample_name, haplotype = phasing$haplotype)))
 ```
 
-## Leiden clustering {#leiden}
+## Consensus Leiden clustering {#leiden}
 
-### Fit Manhattan-distance Leiden on the downloaded LCL reads
+### Fit Manhattan-distance consensus Leiden on the downloaded LCL reads
 
 This section uses only the existing m6A clustering path. The settings here
 are separate from the ACF settings in the next section.
@@ -222,7 +225,8 @@ are separate from the ACF settings in the next section.
 ```{r leiden-fit}
 leiden_results <- analyze_loci(samples, regions,
     clustering = TRUE, autocorrelation = FALSE,
-    window_size = 0, k_neighbors = 10, resolution = 1, seed = 1)
+    window_size = 0, k_neighbors = 10, resolution = 1, seed = 1,
+    consensus = TRUE, n_partitions = 100, tau = 0.5, max_rounds = 10)
 x_leiden <- leiden_results[[1]]
 # Carry the saved phasing annotations onto these exact molecules.
 read_keys <- paste(colData(x_leiden)$sample_name, colData(x_leiden)$original_RID, sep = "__")
@@ -232,6 +236,7 @@ for (field in c("haplotype", "phase_set", "focal_genotype", "allele_label", "all
     colData(x_leiden)[[field]] <- phasing[[field]][phasing_index]
 leiden_results[[1]] <- x_leiden
 metadata(x_leiden)$clustering_status
+metadata(x_leiden)$clustering$params[c("consensus", "n_rounds", "converged")]
 knitr::kable(as.data.frame(table(sample = colData(x_leiden)$sample_label,
     cluster = colData(x_leiden)$cluster)))
 ```

@@ -272,12 +272,30 @@ have positive integer bounds and must not overlap. Omitting the argument
 preserves the default 10–29, 40–59 and 60–79 bp classes. Both TF formats use the
 same length filtering; only FiberHMM BED15 uses `min_tf_score`.
 
-Run the same locus with clustering enabled:
+Run the same locus with consensus clustering enabled:
+
+Clustering now defaults to **consensus Leiden**: run weighted Leiden on the
+Manhattan nearest-neighbor graph with 100 consecutive seeds, build a read-pair
+co-clustering matrix, remove weights below `tau = 0.5`, and reconnect isolated
+reads to their strongest positive co-clustering partners. Repeat Leiden on
+this consensus graph until every run agrees (ignoring label names), or until
+`max_rounds = 10`. `seed = 1` starts seeds 1–100. Clusters are numbered by size.
+Set `consensus = FALSE` for a single Leiden run. `clustering = FALSE` skips both.
+The caller's random-number state is preserved.
+
+`metadata(x)$clustering$params` records `consensus`, `n_partitions`, `tau`,
+`max_rounds`, `n_rounds` and `converged`. Nonconvergence emits a warning and
+retains the first seed's final partition with `converged = FALSE`; a completed
+fit does not by itself imply convergence. Both the distance and consensus
+matrices use memory quadratic in the number of reads. These settings do not
+change the m6A assay, pooled denominators or independent ACF analysis.
+
 
 ```{r analyze-clustered}
 clustered <- analyze_loci(
     samples, regions, clustering = TRUE,
     window_size = 50, k_neighbors = 5, resolution = 0.5, seed = 1,
+    consensus = TRUE, n_partitions = 100, tau = 0.5, max_rounds = 10,
     nuc_min = 130, nuc_max = 160,
     min_tf_score = 50, tf_length_ranges = NULL,
     smoothing_bp = 10
@@ -286,6 +304,7 @@ xc <- clustered[["ALAS1_custom"]]
 S4Vectors::metadata(xc)$clustering_status
 stopifnot(identical(S4Vectors::metadata(xc)$clustering_status, "complete"))
 table(sample = colData(xc)$sample_label, cluster = colData(xc)$cluster)
+S4Vectors::metadata(xc)$clustering$params[c("n_rounds", "converged")]
 ```
 
 `window_size` sets clustering bins in bp (`0` uses observed sites without
@@ -341,6 +360,28 @@ plot_locus(x, "profile")
 ```{r unclustered-footprints, fig.height=10}
 plot_locus(x, "footprints")
 ```
+
+Plots follow the updated Leiden Manhattan representation. Clustered heatmaps
+show unsmoothed per-base m6A profiles above the binary read matrix, with a
+fixed 0–1 scale and missing/unobserved positions omitted from those profiles.
+Cluster annotations are farthest left, followed by sample annotations.
+Clustered reads are ordered by cluster, alignment start and read ID;
+unclustered reads retain sample-sheet order, then start and read ID.
+The separate profile plot still uses the selected `smoothing_bp`.
+
+Promoters with a known strand use TSS-relative coordinates with upstream to
+the left; minus-strand columns and footprint intervals are reversed together.
+Other loci use offsets from the window center. Use
+`plot_locus(x, "heatmap", coordinates = "genomic")` (also supported for profiles
+and footprints) for absolute increasing genomic coordinates. Stored assays,
+profiles and ranges retain one-based genomic coordinates.
+
+The footprint figure keeps its 2:6:6 profile/m6A/footprint stack and uses the
+shared rectangle renderer, consistent read order, proportional cluster panels
+and annotation strips. m6A is purple, nucleosomes grey, FIRE orange, and TF
+classes use shades of orange. Binary heatmap calls remain black on white.
+`cluster_colors()` supplies consistent colors across cluster annotations,
+heatmap profiles and standalone profiles.
 
 Use `clustered = TRUE` to order reads by existing assignments and display
 per-cluster profiles. This does not rerun clustering.
