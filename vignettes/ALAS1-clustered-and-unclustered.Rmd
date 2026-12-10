@@ -30,7 +30,7 @@ usage and numerical consistency; it is not a biological replicate study.
 The data provenance and reproducible subset-generation script accompany the
 package. The example files are a subset of the actual AL6 and AL8 LCL tracks.
 
-This tutorial executes all ten public functions. For a categorized guide with
+This tutorial covers the core locus-analysis functions. For a categorized guide with
 short examples, see **Function reference and tutorials**
 (`vignette("function-reference", package = "selectFiberseqLociWorkflow")`).
 
@@ -111,20 +111,34 @@ parameters and the cluster graph remain in `metadata` as run provenance.
 
 ### Unclustered views
 
-Rows in the heatmap follow sample-sheet order, alignment start and read ID.
-The heatmap displays reads vertically and positions horizontally even though
-the underlying experiment uses the standard features-by-observations layout.
-The sample strip is farthest left; clustered views place the cluster strip
-next to it. Coordinate ticks and the orange dashed TSS marker follow the
-original plotting tutorial. Sample colors follow the sample sheet consistently
-across all read panels.
+Plots follow the updated Leiden Manhattan representation. Clustered heatmaps
+show unsmoothed per-base m6A profiles above the binary read matrix, with a
+fixed 0–1 scale and missing/unobserved positions omitted from those profiles.
+Cluster annotations are farthest left, followed by sample annotations.
+Clustered reads are ordered by cluster, alignment start and read ID;
+unclustered reads retain sample-sheet order, then start and read ID.
+The separate profile plot still uses the selected `smoothing_bp`.
+
+Promoters with a known strand use TSS-relative coordinates with upstream to
+the left; minus-strand columns and footprint intervals are reversed together.
+Other loci use offsets from the window center. Use
+`plot_locus(x, "heatmap", coordinates = "genomic")` (also supported for profiles
+and footprints) for absolute increasing genomic coordinates. Stored assays,
+profiles and ranges retain one-based genomic coordinates.
+
+The footprint figure keeps its 2:6:6 profile/m6A/footprint stack and uses the
+shared rectangle renderer, consistent read order, proportional cluster panels
+and annotation strips. m6A is purple, nucleosomes grey, FIRE orange, and TF
+classes use shades of orange. Binary heatmap calls remain black on white.
+`cluster_colors()` supplies consistent colors across cluster annotations,
+heatmap profiles and standalone profiles.
 
 ```{r unclustered-heatmap, fig.height=10}
 ComplexHeatmap::draw(plot_locus(unclustered, "heatmap"))
 ```
 
 The pooled fraction divides by all full-span reads, including zero-call reads.
-Grey shows observed-position fractions; the blue curve uses the tutorial
+Grey shows observed-position fractions; the purple curve uses the tutorial
 10-bp sliding-window mean. The dashed line marks the supplied TSS.
 
 ```{r unclustered-profile}
@@ -134,11 +148,9 @@ head(locus_profile(unclustered))
 
 By default, optional tracks use nucleosomes of 130-160 bp and TF footprints in [10,30),
 [40,60), or [60,80) bp. FiberHMM TF blocks require a score of at least 50.
-The footprint figure stacks the accessibility profile, blue m6A reads, and
-overlaid FIRE/nucleosome/TF tracks, with relative panel heights 2:6:6.
-FIRE is orange, nucleosomes are dark blue, and the three TF size classes are
-purple, magenta and cyan. Both read panels include the same sample-first
-annotations and read order as the heatmap.
+The footprint figure stacks the accessibility profile, purple m6A reads, and
+overlaid FIRE/nucleosome/TF rectangles with relative panel heights 2:6:6.
+All read panels share coordinate orientation, read order and annotation colors.
 
 TF length classes can be changed with `analyze_loci(tf_length_ranges =
 list(c(30, 39), c(80, 120)), ...)`, using inclusive bounds. Use
@@ -154,20 +166,33 @@ plot_locus(unclustered, "footprints")
 
 ## Analyze the same locus with clustering
 
-Clustering uses observed m6A positions, Manhattan distances, a nearest-neighbor
-graph and Leiden communities. It does not change the input read set, sparse
-assay, pooled denominators or unclustered plots. The seed and all parameters
-are saved with the experiment. Exact pairwise distances require memory
-quadratic in the number of reads, so select suitably sized loci and datasets.
+Clustering now defaults to **consensus Leiden**: run weighted Leiden on the
+Manhattan nearest-neighbor graph with 100 consecutive seeds, build a read-pair
+co-clustering matrix, remove weights below `tau = 0.5`, and reconnect isolated
+reads to their strongest positive co-clustering partners. Repeat Leiden on
+this consensus graph until every run agrees (ignoring label names), or until
+`max_rounds = 10`. `seed = 1` starts seeds 1–100. Clusters are numbered by size.
+Set `consensus = FALSE` for a single Leiden run. `clustering = FALSE` skips both.
+The caller's random-number state is preserved.
+
+`metadata(x)$clustering$params` records `consensus`, `n_partitions`, `tau`,
+`max_rounds`, `n_rounds` and `converged`. Nonconvergence emits a warning and
+retains the first seed's final partition with `converged = FALSE`; a completed
+fit does not by itself imply convergence. Both the distance and consensus
+matrices use memory quadratic in the number of reads. These settings do not
+change the m6A assay, pooled denominators or independent ACF analysis.
 
 ```{r clustered}
 clustered <- analyze_loci(samples, alas1, clustering = TRUE,
-    window_size = 0, k_neighbors = 10, resolution = 1, seed = 1)[["ALAS1"]]
+    window_size = 0, k_neighbors = 10, resolution = 1, seed = 1,
+    consensus = TRUE, n_partitions = 100, tau = 0.5, max_rounds = 10)[["ALAS1"]]
 stopifnot(identical(assay(unclustered), assay(clustered)),
     identical(colnames(unclustered), colnames(clustered)),
     identical(locus_profile(unclustered), locus_profile(clustered)))
 table(colData(clustered)$sample_label, colData(clustered)$cluster)
 metadata(clustered)$clustering_status
+metadata(clustered)$clustering$params[c("consensus", "n_partitions", "tau",
+    "max_rounds", "n_rounds", "converged")]
 ```
 
 Cluster colors match the original Leiden plotting functions. Numeric IDs keep
@@ -199,13 +224,17 @@ features, clustering is skipped with a reason in `metadata`.
 ### Choose bin size, nearest neighbors and resolution
 
 These are arguments to `analyze_loci()`; edit their values when starting an
-analysis. The current defaults are unchanged:
+analysis. The defaults are:
 
 | Argument | Default | Meaning |
 |:--|:--|:--|
 | `window_size` | `0` | No binning; cluster using individual observed m6A sites. A positive integer uses that bin width in bp. |
 | `k_neighbors` | `10` | Number of Manhattan nearest neighbors per read, capped at the number of reads minus one. |
 | `resolution` | `1` | Nonnegative Leiden resolution; larger values generally favor finer partitions. |
+| `consensus` | `TRUE` | Combine repeated Leiden partitions; FALSE uses one run. |
+| `n_partitions` | `100` | Consecutive seeds per consensus round. |
+| `tau` | `0.5` | Co-clustering edge threshold. |
+| `max_rounds` | `10` | Consensus round limit; inspect convergence. |
 | `seed` | `1` | Reproducible random seed for Leiden clustering. |
 
 With binning, windows start at the selected locus's first base. A read's
@@ -263,7 +292,8 @@ Within each `ALAS1/` directory, `locus.rds` is the complete experiment;
 `region.tsv` describe the reads and input region. Each view contains
 `m6a_heatmap.pdf`, `aggregate_m6a_profile.pdf`, `footprint_tracks.pdf`,
 `accessibility_profile.tsv`, `read_order.tsv` and `manifest.tsv`.
-The clustered view also contains `assignments.tsv` and `edges.tsv`.
+The clustered view also contains `assignments.tsv`, `edges.tsv` and `clustering_parameters.tsv`.
+The edges describe the original Manhattan graph; the parameters record convergence.
 For persistent results, replace `tempfile()` with your own output directory.
 
 ## User data and plant annotations

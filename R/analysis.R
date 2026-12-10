@@ -3,13 +3,23 @@ analyze_loci <- function(samples, regions, clustering,
     window_size = 0, k_neighbors = 10, resolution = 1, seed = 1,
     nuc_min = 130, nuc_max = 160, min_tf_score = 50, smoothing_bp = 10,
     tf_length_ranges = list(c(10, 29), c(40, 59), c(60, 79)),
-    autocorrelation = FALSE, autocorrelation_options = list()) {
+    autocorrelation = FALSE, autocorrelation_options = list(),
+    consensus = TRUE, n_partitions = 100, tau = 0.5, max_rounds = 10) {
     if (missing(clustering) || !is.logical(clustering) ||
         length(clustering) != 1L || is.na(clustering))
         stop("Choose clustering = TRUE or FALSE explicitly")
     if (!is.logical(autocorrelation) || length(autocorrelation) != 1L || is.na(autocorrelation))
         stop("autocorrelation must be TRUE or FALSE")
     if (autocorrelation) .acf_validate_options(autocorrelation_options)
+    if (!is.logical(consensus) || length(consensus) != 1L || is.na(consensus))
+        stop("consensus must be TRUE or FALSE")
+    for (value in list(n_partitions, max_rounds)) {
+        if (!is.numeric(value) || length(value) != 1L || !is.finite(value) ||
+            value < 1 || value != floor(value) || value > .Machine$integer.max)
+            stop("n_partitions and max_rounds must be positive integers")
+    }
+    if (!is.numeric(tau) || length(tau) != 1L || !is.finite(tau) || tau < 0 || tau > 1)
+        stop("tau must be between 0 and 1")
     values <- list(window_size, k_neighbors, resolution, seed, nuc_min,
         nuc_max, min_tf_score, smoothing_bp)
     
@@ -20,6 +30,8 @@ analyze_loci <- function(samples, regions, clustering,
     ints <- c(window_size, k_neighbors, seed, smoothing_bp)
     if (any(ints != floor(ints)) || k_neighbors < 1 || smoothing_bp < 1 ||
         nuc_min > nuc_max) stop("Invalid integer parameters or size bounds")
+    if (seed > .Machine$integer.max - n_partitions + 1)
+        stop("seed + n_partitions - 1 exceeds the integer seed range")
     .validate_tf_length_ranges(tf_length_ranges)
     samples <- make_sample_sheet(samples)
     regions <- prepare_regions(regions)
@@ -27,7 +39,9 @@ analyze_loci <- function(samples, regions, clustering,
     parameters <- list(clustering = clustering, window_size = window_size,
         k_neighbors = k_neighbors, resolution = resolution, seed = seed,
         nuc_min = nuc_min, nuc_max = nuc_max, min_tf_score = min_tf_score,
-        smoothing_bp = smoothing_bp, tf_length_ranges = tf_length_ranges)
+        smoothing_bp = smoothing_bp, tf_length_ranges = tf_length_ranges,
+        consensus = consensus, n_partitions = n_partitions, tau = tau,
+        max_rounds = max_rounds)
 
     # Analyze each selected region independently
     ans <- lapply(seq_along(regions), function(i)
@@ -123,7 +137,8 @@ analyze_loci <- function(samples, regions, clustering,
         m <- Matrix::t(mat[observed, , drop = FALSE])
         colnames(m) <- as.character(positions[observed])
         cd <- SummarizedExperiment::colData(x)
-        fit <- .fit_clusters(m, positions, p)
+        fit <- .fit_clusters(m, positions, p, as.data.frame(cd[,
+            c("RID", "sample_name", "chr", "start", "end", "strand")]))
         cd$cluster <- fit$assignments$cluster[match(cd$RID, fit$assignments$RID)]
         SummarizedExperiment::colData(x) <- cd
         md$clustering_status <- "complete"
@@ -136,20 +151,13 @@ analyze_loci <- function(samples, regions, clustering,
 
 
 # Fit Manhattan-neighbor Leiden clusters and summarize them.
-.fit_clusters <- function(m, positions, p) {
-    binned <- bin_read_matrix(m, min(positions), max(positions), p$window_size)
-    knn <- manhattan_knn_graph(binned$mat, k_neighbors = p$k_neighbors,
-        verbose = FALSE)
-    partition <- withr::with_seed(p$seed, igraph::cluster_leiden(knn$graph,
-        objective_function = "modularity", weights = igraph::E(knn$graph)$weight,
-        resolution = p$resolution, n_iterations = -1))
-    membership <- igraph::membership(partition)[rownames(binned$mat)]
-    cluster <- relabel_clusters_by_size(membership)
-    assignments <- data.frame(RID = rownames(binned$mat), cluster = cluster)
-    list(assignments = assignments, graph = knn$graph,
-        profiles = cluster_feature_profiles(binned$mat, cluster),
-        feat_mat = binned$mat, window_anno = binned$window_anno,
-        n_clusters = nlevels(cluster), params = c(p,
-            list(k_eff = knn$k_eff, sigma = knn$sigma,
-                mean_knn_dist = knn$mean_knn_dist, quality = partition$quality)))
+.fit_clusters <- function(m, positions, p, reads) {
+    fit <- withr::with_seed(p$seed, leiden_manhattan_consensus_cluster(
+        m, reads, min(positions), max(positions),
+        window_size = p$window_size, k_neighbors = p$k_neighbors,
+        resolution = p$resolution, seed = p$seed, consensus = p$consensus,
+        n_partitions = p$n_partitions, tau = p$tau, max_rounds = p$max_rounds,
+        verbose = FALSE))
+    fit$params <- utils::modifyList(p, fit$params)
+    fit
 }

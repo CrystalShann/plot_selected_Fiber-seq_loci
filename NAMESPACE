@@ -7,7 +7,7 @@ export(locus_profile)
 export(plot_locus)
 export(write_locus_results)
 export(example_data)
-importFrom(stats, dist, setNames)
+importFrom(stats, ave, dist, setNames)
 importFrom(utils, read.table)
 export(cluster_colors)
 

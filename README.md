@@ -1,6 +1,6 @@
 # selectFiberseqLociWorkflow
 Analyze selected Fiber-seq loci, plot m6A and per-read footprint tracks, and
-optionally run Manhattan-distance Leiden clustering and native R per-read
+optionally run Manhattan-distance consensus Leiden clustering and native R per-read
 autocorrelation (ACF). Both analyses use the same sample sheet and selected loci,
 with independent switches and settings. ACF profiles can also be clustered
 separately without changing the Manhattan clusters.
@@ -17,7 +17,7 @@ BiocManager::install(c("BiocGenerics", "GenomeInfoDb", "GenomicRanges",
     "IRanges", "S4Vectors", "SummarizedExperiment", "rtracklayer", "Rsamtools",
     "ComplexHeatmap"))
 install.packages(c("Matrix", "data.table", "dplyr", "igraph", "withr", "ggplot2",
-    "patchwork", "cowplot", "circlize"))
+    "patchwork", "cowplot", "circlize", "scales"))
 remotes::install_github("CrystalShann/plot_selected_Fiber-seq_loci")
 ```
 
@@ -236,6 +236,10 @@ window_size <- 0
 k_neighbors <- 10
 resolution <- 1
 seed <- 1
+consensus <- TRUE
+n_partitions <- 100
+tau <- 0.5
+max_rounds <- 10
 nuc_min <- 130
 nuc_max <- 160
 min_tf_score <- 50
@@ -255,6 +259,10 @@ smoothing_bp <- 10
 | `window_size` | Clustering bin width in bp. `0` uses individual observed m6A sites; a positive integer, such as `50`, averages each read's calls over observed sites in each occupied bin. Bins start at the locus's first base. |
 | `k_neighbors` | Positive integer number of Manhattan nearest neighbors per read; capped at retained reads minus one. |
 | `resolution` | Nonnegative Leiden resolution; larger values generally favor finer partitions. |
+| `consensus` | `TRUE` (default) combines repeated Leiden partitions; `FALSE` uses one run. |
+| `n_partitions` | Positive integer runs per consensus round; default 100. |
+| `tau` | Co-clustering edge threshold in [0, 1]; default 0.5. |
+| `max_rounds` | Positive integer consensus round limit; default 10. |
 | `seed` | Nonnegative integer random seed for reproducible Leiden clustering. |
 | `nuc_min`, `nuc_max` | Inclusive nucleosome length limits in bp. Adjust these to your footprint definitions; defaults retain 130–160 bp. |
 | `min_tf_score` | Minimum FiberHMM BED15 TF block score, inclusive. Custom BED6 TF inputs are assumed to be prefiltered and do not use this threshold. |
@@ -315,6 +323,8 @@ analysis_results <- analyze_loci(
     autocorrelation_options = autocorrelation_options,
     window_size = window_size, k_neighbors = k_neighbors,
     resolution = resolution, seed = seed,
+    consensus = consensus, n_partitions = n_partitions, tau = tau,
+    max_rounds = max_rounds,
     nuc_min = nuc_min, nuc_max = nuc_max,
     min_tf_score = min_tf_score, smoothing_bp = smoothing_bp,
     tf_length_ranges = tf_length_ranges
@@ -342,12 +352,21 @@ if (identical(acf_status, "complete")) {
 }
 ```
 
-When Manhattan clustering is enabled, reads from the supplied samples are
-clustered together within each locus using
-Manhattan distances, a nearest-neighbor graph and Leiden communities. At least
-three reads and two occupied features are required; otherwise, metadata record
-why clustering was skipped. Exact pairwise distances use quadratic memory in
-the number of reads.
+Clustering now defaults to **consensus Leiden**: run weighted Leiden on the
+Manhattan nearest-neighbor graph with 100 consecutive seeds, build a read-pair
+co-clustering matrix, remove weights below `tau = 0.5`, and reconnect isolated
+reads to their strongest positive co-clustering partners. Repeat Leiden on
+this consensus graph until every run agrees (ignoring label names), or until
+`max_rounds = 10`. `seed = 1` starts seeds 1–100. Clusters are numbered by size.
+Set `consensus = FALSE` for a single Leiden run. `clustering = FALSE` skips both.
+The caller's random-number state is preserved.
+
+`metadata(x)$clustering$params` records `consensus`, `n_partitions`, `tau`,
+`max_rounds`, `n_rounds` and `converged`. Nonconvergence emits a warning and
+retains the first seed's final partition with `converged = FALSE`; a completed
+fit does not by itself imply convergence. Both the distance and consensus
+matrices use memory quadratic in the number of reads. These settings do not
+change the m6A assay, pooled denominators or independent ACF analysis.
 
 Clustering adds assignments without changing the assay or its column order.
 Settings and clustering provenance are saved in `S4Vectors::metadata(xc)`.
@@ -404,12 +423,27 @@ in all/sample views and exports, but are excluded from ACF-cluster views.
 Plots omit lag zero by default; use `lag_range = c(0, 500)` to include it when
 those lags are available. ACF heatmaps display lag in bp on the horizontal axis.
 
-The m6A heatmap displays reads vertically and genomic positions horizontally.
-The footprint figure stacks the aggregate m6A profile, m6A read tracks and
-available FIRE/nucleosome/TF tracks. Sample annotations appear farthest left,
-followed by cluster in clustered views. TSS markers appear when TSS metadata
-are available. `cluster_colors(colData(xc)$cluster)` provides the same palette
-for custom figures after successful clustering.
+Plots follow the updated Leiden Manhattan representation. Clustered heatmaps
+show unsmoothed per-base m6A profiles above the binary read matrix, with a
+fixed 0–1 scale and missing/unobserved positions omitted from those profiles.
+Cluster annotations are farthest left, followed by sample annotations.
+Clustered reads are ordered by cluster, alignment start and read ID;
+unclustered reads retain sample-sheet order, then start and read ID.
+The separate profile plot still uses the selected `smoothing_bp`.
+
+Promoters with a known strand use TSS-relative coordinates with upstream to
+the left; minus-strand columns and footprint intervals are reversed together.
+Other loci use offsets from the window center. Use
+`plot_locus(x, "heatmap", coordinates = "genomic")` (also supported for profiles
+and footprints) for absolute increasing genomic coordinates. Stored assays,
+profiles and ranges retain one-based genomic coordinates.
+
+The footprint figure keeps its 2:6:6 profile/m6A/footprint stack and uses the
+shared rectangle renderer, consistent read order, proportional cluster panels
+and annotation strips. m6A is purple, nucleosomes grey, FIRE orange, and TF
+classes use shades of orange. Binary heatmap calls remain black on white.
+`cluster_colors()` supplies consistent colors across cluster annotations,
+heatmap profiles and standalone profiles.
 
 **TF footprint lengths are configurable.** The default ranges retain 10–29,
 40–59 and 60–79 bp for compatibility with earlier analyses. To use other lengths,
@@ -503,6 +537,7 @@ results/ALAS1/
     read_order.tsv
     manifest.tsv
     assignments.tsv
+    clustering_parameters.tsv  # method, settings and convergence
     edges.tsv
   autocorrelation/             # only after successful ACF computation
     autocorrelation.rds        # lags x reads experiment and ACF provenance

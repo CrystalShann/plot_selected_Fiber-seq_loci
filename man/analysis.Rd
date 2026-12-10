@@ -2,15 +2,24 @@
 \alias{analyze_loci}
 \title{Analyze loci using native Bioconductor containers}
 \description{Build sparse modification assays from full-span reads and
-optionally cluster them using Manhattan distances and Leiden communities.}
+optionally cluster them using Manhattan distances and consensus Leiden communities.}
 \usage{
 analyze_loci(samples, regions, clustering, window_size = 0,
     k_neighbors = 10, resolution = 1, seed = 1, nuc_min = 130,
     nuc_max = 160, min_tf_score = 50, smoothing_bp = 10,
     tf_length_ranges = list(c(10, 29), c(40, 59), c(60, 79)),
-    autocorrelation = FALSE, autocorrelation_options = list())
+    autocorrelation = FALSE, autocorrelation_options = list(),
+    consensus = TRUE, n_partitions = 100, tau = 0.5, max_rounds = 10)
 }
 \arguments{
+\item{consensus}{Logical, default TRUE. When clustering is enabled, use
+repeated-seed consensus Leiden. FALSE uses a single weighted Leiden run.}
+\item{n_partitions}{Positive integer runs per consensus round, default 100.
+Seeds are seed through seed + n_partitions - 1.}
+\item{tau}{Consensus edge threshold in [0, 1], default 0.5. Isolated reads
+are reconnected to their strongest positive co-clustering partners.}
+\item{max_rounds}{Positive integer limit on consensus rounds, default 10.
+A nonconverged fit warns and retains the first seed's final partition.}
 \item{autocorrelation}{Logical, default FALSE. Compute independent per-read
 ACFs using the same sample sheet and full-span reads. Works with either value
 of clustering.}
@@ -71,6 +80,12 @@ The clustering controls \code{window_size}, \code{k_neighbors} and
 change the unclustered assay or pooled profile. \code{smoothing_bp} controls
 profile smoothing independently of clustering bins. Settings are saved in
 \code{metadata(x)$parameters}; run \code{analyze_loci} again to change a fit.
+Consensus repeatedly clusters the thresholded co-clustering graph until all
+partitions agree, ignoring label names. Clusters are renamed by size. The
+original Manhattan graph is retained as provenance. Fit parameters record
+\code{n_rounds} and \code{converged}; completion and convergence are separate.
+Single-run fits record NA convergence. The caller's RNG state is preserved.
+Consensus matrices also require quadratic memory.
 Clustering requires three reads and two occupied features; otherwise metadata
 record why it was skipped. Exact Manhattan distances use quadratic memory in
 the number of reads. This package analyzes processed tracks, not raw reads.}

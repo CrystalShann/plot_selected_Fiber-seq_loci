@@ -37,6 +37,11 @@ write_locus_results <- function(results, directory) {
             .write_panels(x, file.path(out, "clustered"), TRUE)
             .write_table(as.data.frame(cd[, c("RID", "cluster")]),
                 file.path(out, "clustered", "assignments.tsv"))
+            parameters <- md$clustering$params
+            scalar <- vapply(parameters, function(v) length(v) == 1L && is.atomic(v), logical(1))
+            .write_table(data.frame(parameter = names(parameters)[scalar],
+                value = vapply(parameters[scalar], as.character, character(1))),
+                file.path(out, "clustered", "clustering_parameters.tsv"))
             .write_table(igraph::as_data_frame(md$clustering$graph, what = "edges"),
                 file.path(out, "clustered", "edges.tsv"))
         }
